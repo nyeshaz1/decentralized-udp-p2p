@@ -1,0 +1,5 @@
+case,run,total_s,detect_s,sha256_ok
+baseline,0,4.11,,True
+kill,1,7.01,4.46,True
+kill,2,6.3,4.08,True
+kill,3,7.15,4.73,True
