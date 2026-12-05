@@ -109,3 +109,9 @@ Result: 1 MB at 20% loss went from 100+ s (and failing) to about 30 s.
 - Sun 22: setup complete, transport steps 0 to 4 done, 9 tests passing.
 - Mon 23: transport reliable path (ACK/SACK, reassembly, fixed RTO), tests added.
 - Tue 24: T1 to T6 done, 14 tests; fixes listed in section 3; answered Areesha's 5 questions; PRs from Areesha and Hamza not yet received.
+
+
+## Report reminders
+- Chunk-size results are from FakeNetwork (per-chunk file overhead), not real network. Say so.
+- 256 KiB chunks not tested: exceeds 256 KiB message limit (chunk + 24 B header).
+- Hamza delivered no code; his part was done by Ayesha (storage/transfer) and Areesha (chunk experiment, report sections). State contributions honestly.
