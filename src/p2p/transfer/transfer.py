@@ -18,7 +18,7 @@ class TransferError(Exception):
 
 
 class _Waiter:
-    """One outstanding CHUNK_REQUEST (used by download, part 3)."""
+    """One outstanding CHUNK_REQUEST."""
     def __init__(self):
         self.event = threading.Event()
         self.data = None       # bytes on success
@@ -26,13 +26,13 @@ class _Waiter:
 
 
 class TransferService:
-    """Share, store, serve and (part 3) download chunks."""
+    """Share, store, serve, download chunks and hand chunks over to joiners."""
 
     MAX_SERVES = 8
-    #added 
     REQUEST_TIMEOUT = 5.0      # seconds to wait for one chunk
     MAX_TRIES = 3              # tries per holder per chunk
     PER_PEER_OUTSTANDING = 4
+    HANDOVER_WINDOW = 60.0     # seconds after a join during which ADDs trigger rebalancing
 
     def __init__(self, transport, membership, storage, my_id):
         self.t = transport
@@ -44,10 +44,21 @@ class TransferService:
         self._waiters = {}                  # (fid, idx, peer) -> _Waiter
         self._wlock = threading.Lock()
         self._source_paths = {}             # fid -> path of file I shared
-        #added
         self._peer_sems = {}                # peer id -> Semaphore (max outstanding)
         self.last_sources = {}              # peer id -> chunks served in last download
         self._src_lock = threading.Lock()
+
+        # handover on join
+        self._handover_delay = 1.5
+        self._last_join = 0.0
+        self._rebalance_lock = threading.Lock()
+        self._timer_lock = threading.Lock()
+        self._timer = None
+        self._stopped = False
+        try:
+            self.membership.on_change(self._on_member_change)
+        except Exception:
+            log.exception("[%s] cannot subscribe to membership changes", my_id)
 
     # ---------- lifecycle ----------
     def start(self):
@@ -60,6 +71,11 @@ class TransferService:
             self.t.register_handler(mt, h)
 
     def stop(self):
+        self._stopped = True
+        with self._timer_lock:
+            if self._timer is not None:
+                self._timer.cancel()
+                self._timer = None
         self.pool.shutdown(wait=False, cancel_futures=True)
 
     # ---------- helpers ----------
@@ -160,8 +176,77 @@ class TransferService:
             return
         if action == M.REPLICA_ADD:
             self.storage.add_holder(fid, idx, holder)
+            # shortly after a join, a new ADD may allow deleting a surplus copy
+            if time.monotonic() - self._last_join < self.HANDOVER_WINDOW:
+                self._schedule_rebalance(0.5)
         elif action == M.REPLICA_REMOVE:
             self.storage.remove_holder(fid, idx, holder)
+
+    # ---------- handover on join ----------
+    def _on_member_change(self, event, peer_id):
+        """Membership callback: on join, rebalance after a short settle delay."""
+        if event == "join":
+            self._last_join = time.monotonic()
+            self._schedule_rebalance(self._handover_delay)
+
+    def _schedule_rebalance(self, delay):
+        """Debounced: at most one pending rebalance at a time."""
+        if self._stopped:
+            return
+        with self._timer_lock:
+            if self._timer is not None:
+                return
+            t = threading.Timer(delay, self._run_rebalance)
+            t.daemon = True
+            self._timer = t
+            t.start()
+
+    def _run_rebalance(self):
+        with self._timer_lock:
+            self._timer = None
+        if self._stopped:
+            return
+        try:
+            self.rebalance()
+        except Exception:
+            log.exception("[%s] rebalance failed", self.my_id)
+
+    def rebalance(self):
+        """Push chunks to peers that are now HRW holders; drop surplus copies.
+
+        A copy is deleted only after every wanted holder is confirmed, so the
+        number of copies never drops below the replication factor.
+        """
+        with self._rebalance_lock:
+            alive = self._alive()
+            ids = sorted(list(alive) + [self.my_id])
+            with self.storage.lock:
+                manifests = list(self.storage.manifests.values())
+            for m in manifests:
+                for idx in range(m.n_chunks):
+                    if self._stopped:
+                        return
+                    want = holders(m.file_id, idx, ids)
+                    have = self.storage.holders_alive(m.file_id, idx, ids)
+                    mine = self.storage.store.has(m.file_id, idx)
+                    if not mine or not have:
+                        continue
+                    missing = [p for p in want if p not in have]
+                    if missing and min(have) == self.my_id:
+                        # lowest-id current holder pushes to each missing wanted peer
+                        data = self.storage.store.get(m.file_id, idx)
+                        if data is None:
+                            continue
+                        for p in missing:
+                            if p in alive:
+                                self.t.send_reliable(alive[p], MsgType.CHUNK_STORE,
+                                                     M.pack_chunk(m.file_id, idx, data))
+                                time.sleep(0.005)
+                    elif self.my_id not in want and not missing:
+                        # surplus copy and all wanted holders confirmed
+                        self.storage.store.delete(m.file_id, idx)
+                        self.storage.remove_holder(m.file_id, idx, self.my_id)
+                        self._announce(m.file_id, idx, M.REPLICA_REMOVE)
 
     # ---------- server side ----------
     def _on_request(self, sender, addr, mtype, payload):
@@ -316,4 +401,4 @@ class TransferService:
             return None
         finally:
             self.forget(fid, idx, peer)
-            sem.release()            
+            sem.release()

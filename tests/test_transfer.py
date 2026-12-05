@@ -147,4 +147,36 @@ def test_download_fails_clearly_when_no_replica(tmp_path):
         nodes[d][2].download("f.bin", str(tmp_path / "dl"))
         assert False, "should have raised"
     except TransferError as e:
-        assert "no alive replica" in str(e)    
+        assert "no alive replica" in str(e)   
+def test_handover_to_joining_peer(tmp_path):
+    net, nodes = make_group(tmp_path, n=4)
+    for _, _, ts in nodes.values():
+        ts._handover_delay = 0.2
+    src, m = share_and_settle(nodes, tmp_path)
+
+    # peer 5 joins: build it and tell everyone
+    t5 = net.create(5, 6005)
+    sm5 = StorageManager(str(tmp_path / "n5"), 5)
+    net.peers[5] = ("127.0.0.1", 6005)
+    ts5 = TransferService(t5, StubMembership(net.peers, 5), sm5, 5)
+    ts5.start(); t5.start()
+    sm5.import_state(*nodes[1][1].export_state())      # as JOIN_ACK would
+    for _, _, ts in nodes.values():
+        ts._on_member_change("join", 5)
+
+    from p2p.storage.placement import holders
+    ids = [1, 2, 3, 4, 5]
+    want5 = [i for i in range(m.n_chunks) if 5 in holders(m.file_id, i, ids)]
+    assert want5, "peer 5 should own some chunks"
+    assert wait_until(lambda: all(sm5.store.has(m.file_id, i) for i in want5), timeout=30)
+
+    # copies never below 2 once things settle
+    def copies_ok():
+        for i in range(m.n_chunks):
+            have = [p for p, (_, sm, _) in {**nodes, 5: (t5, sm5, ts5)}.items()
+                    if sm.store.has(m.file_id, i)]
+            if len(have) < 2:
+                return False
+        return True
+    time.sleep(2)
+    assert copies_ok()         
