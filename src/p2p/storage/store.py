@@ -1,4 +1,5 @@
 import os
+import time
 import threading
 
 
@@ -18,8 +19,14 @@ class ChunkStore:
         tmp = f"{path}.{threading.get_ident()}.tmp"
         with open(tmp, "wb") as f:
             f.write(data)
-        with self.lock:
-            os.replace(tmp, path)
+        for attempt in range(20):               # Windows: target may be open for a moment
+            try:
+                with self.lock:
+                    os.replace(tmp, path)
+                return
+            except PermissionError:
+                time.sleep(0.02 * (attempt + 1))
+        os.replace(tmp, path)                   # last try, let the error surface
 
     def get(self, fid, idx):
         try:
