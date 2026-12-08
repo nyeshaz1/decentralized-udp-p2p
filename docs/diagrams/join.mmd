@@ -1,0 +1,23 @@
+sequenceDiagram
+    participant J as New peer J
+    participant M as First responder M
+    participant X as Other member X
+    Note over J: Case 1: no --bootstrap
+    J->>M: DISCOVER (broadcast to port 5000, up to 3 tries, 2 s apart)
+    M-->>J: DISCOVER_REPLY (unicast, carries M's port)
+    Note over J: J uses the first reply and ignores the rest
+    Note over J: Case 2: --bootstrap ip:port, J skips discovery and starts here
+    J->>M: JOIN (port, name), reliable
+    alt id already used by another address
+        M-->>J: JOIN_ACK (status 1, ID_IN_USE)
+        Note over J: join() raises MembershipError
+    else id is free
+        M->>M: add J to the peer table
+        M-->>J: JOIN_ACK (status 0, member list, file manifests, chunk map)
+        M->>X: MEMBER_UPDATE (JOINED, J's id, ip, port)
+        J->>J: merge members, replace 0.0.0.0 by M's source IP, call state_consumer once
+        J->>X: JOIN (port, name)
+        X->>X: add J (no new event if M's update already added it)
+        X-->>J: JOIN_ACK
+    end
+    Note over J,X: From now on every peer sends HEARTBEAT to every other peer, M is no longer needed

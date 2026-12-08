@@ -1,0 +1,17 @@
+sequenceDiagram
+    participant A as Peer A
+    participant B as Peer B
+    participant C as Peer C
+    loop every 1 s
+        A->>B: HEARTBEAT
+        B->>A: HEARTBEAT
+        C->>B: HEARTBEAT
+        B->>C: HEARTBEAT
+    end
+    Note over B: B crashes, no LEAVE is sent
+    Note over A,C: no packet from B for more than 5 s (PEER_TIMEOUT)
+    A->>A: remove B, fire fail event
+    A->>C: MEMBER_UPDATE (FAILED, B), reliable
+    C->>C: B already removed or removed now, exactly one fail event
+    Note over A,C: Second path: the transport gives up on B after 8 retransmissions and calls report_unreachable, which takes the same steps
+    Note over A,C: Graceful exit is faster: LEAVE removes the peer at once and fires leave, not fail

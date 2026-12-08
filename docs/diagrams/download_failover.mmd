@@ -1,0 +1,20 @@
+sequenceDiagram
+    participant D as Downloader D
+    participant A as Holder A
+    participant B as Holder B
+    D->>D: chunks 0 to n missing, holders per chunk known
+    par chunks from A
+        D->>A: CHUNK_REQUEST (chunk 0)
+        A-->>D: CHUNK_DATA (chunk 0)
+    and chunks from B
+        D->>B: CHUNK_REQUEST (chunk 1)
+        B-->>D: CHUNK_DATA (chunk 1)
+    end
+    D->>D: verify SHA-256 of each chunk
+    D->>A: CHUNK_REQUEST (chunk 2)
+    Note over A: A crashes
+    Note over D: no reply in 5 s, or A leaves the alive list
+    D->>B: CHUNK_REQUEST (chunk 2), A's try count plus 1
+    B-->>D: CHUNK_DATA (chunk 2)
+    D->>D: verify chunk 2, all chunks present
+    D->>D: verify file SHA-256, rename .part to the final name

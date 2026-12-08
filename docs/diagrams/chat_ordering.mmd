@@ -1,0 +1,17 @@
+flowchart TD
+    R["CHAT arrives from sender S with chat_seq n"] --> D{"Payload valid?"}
+    D -- no --> X1["Drop and log a warning"]
+    D -- yes --> F{"First message from S in this session?"}
+    F -- yes --> I["expected = n, so a late joiner starts at the first number it sees"]
+    F -- no --> C{"Compare n with expected"}
+    I --> C
+    C -- "n is lower" --> DUP["Duplicate, drop"]
+    C -- "n is equal" --> DEL["Deliver to on_message, expected = expected + 1"]
+    DEL --> FL{"Is expected waiting in the buffer?"}
+    FL -- yes --> DEL2["Deliver it and add 1 to expected, repeat"]
+    DEL2 --> FL
+    FL -- no --> END["Done"]
+    C -- "n is higher" --> B{"Buffer for S holds fewer than 1000?"}
+    B -- yes --> HOLD["Hold n in the buffer until the gap is filled"]
+    B -- no --> X2["Drop and log a warning"]
+    RESET["Peer S sends LEAVE or is declared FAILED"] --> CLR["Forget expected and the buffer for S, a rejoin starts fresh"]
