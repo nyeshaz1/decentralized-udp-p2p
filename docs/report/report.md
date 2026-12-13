@@ -205,4 +205,4 @@ See `docs/protocol.md` (version 1.1), included in full in the submitted package.
 
 ## Appendix B: Membership, chat and diagrams (Areesha)
 
-To be inserted from `docs/report/areesha_membership_chat.md` and `docs/diagrams/`.
+The membership and chat sections are in `docs/report/areesha_membership_chat.md`, and the storage, HRW, download and failover sections are in `docs/report/areesha_sections.md`. Flow diagrams (join, crash detection, chat ordering, download with failover) are Mermaid sources in `docs/diagrams/`, rendered in `docs/diagrams/README.md`. All are included in the submitted package.
